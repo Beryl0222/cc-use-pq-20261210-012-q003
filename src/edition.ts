@@ -15,6 +15,19 @@ export interface Citation extends Position {
   readonly alternate?: string;
 }
 
+export interface Joint extends Position {
+  readonly passage: string;
+  readonly from: number;
+  readonly to: number;
+  readonly then: string;
+  readonly thenFrom: number;
+  readonly thenTo: number;
+  readonly medium: string;
+  readonly start: number;
+  readonly stop: number;
+  readonly alternate?: string;
+}
+
 export interface Edition extends Position {
   readonly article: string;
   readonly revision: number;
@@ -23,6 +36,7 @@ export interface Edition extends Position {
   readonly previous?: string;
   readonly passages: Passage[];
   readonly citations: Citation[];
+  readonly joints: Joint[];
 }
 
 export function key(value: string | undefined, field: string) {
@@ -54,7 +68,7 @@ function openEdition(mark: Extract<Mark, { attributes: unknown }>): Edition {
   return {
     article: key(a.id, "article"), revision, received: minute(a.received, "receipt"),
     publisher: key(a.publisher, "publisher"), begin: mark.begin, end: mark.end,
-    passages: [], citations: [], ...(a.previous === undefined ? {} : { previous: a.previous }),
+    passages: [], citations: [], joints: [], ...(a.previous === undefined ? {} : { previous: a.previous }),
   };
 }
 
@@ -73,6 +87,21 @@ function readCitation(mark: Extract<Mark, { attributes: unknown }>): Citation {
   if (from >= to || start >= stop) throw new Error("empty citation window");
   return { passage: key(a.passage, "passage"), from, to, medium: key(a.media, "media"),
     start, stop, begin: mark.begin, end: mark.end,
+    ...(a.alternate === undefined ? {} : { alternate: key(a.alternate, "alternate media") }) };
+}
+
+function readJoint(mark: Extract<Mark, { attributes: unknown }>): Joint {
+  const a = attributes(mark, ["passage", "from", "to", "then", "then-from", "then-to",
+    "media", "start", "stop", "alternate"]);
+  const from = minute(a.from, "text lower bound");
+  const to = minute(a.to, "text upper bound");
+  const thenFrom = minute(a["then-from"], "second text lower bound");
+  const thenTo = minute(a["then-to"], "second text upper bound");
+  const start = minute(a.start, "media start");
+  const stop = minute(a.stop, "media stop");
+  if (from >= to || thenFrom >= thenTo || start >= stop) throw new Error("empty joint window");
+  return { passage: key(a.passage, "passage"), from, to, then: key(a.then, "second passage"),
+    thenFrom, thenTo, medium: key(a.media, "media"), start, stop, begin: mark.begin, end: mark.end,
     ...(a.alternate === undefined ? {} : { alternate: key(a.alternate, "alternate media") }) };
 }
 
@@ -114,6 +143,9 @@ export class EditionReader {
     } else if (mark.name === "cite" && mark.kind === "self" && this.current && !this.passage) {
       if (this.current.citations.length >= 2048) throw new Error("too many citations");
       this.current.citations.push(readCitation(mark));
+    } else if (mark.name === "join" && mark.kind === "self" && this.current && !this.passage) {
+      if (this.current.joints.length >= 512) throw new Error("too many joints");
+      this.current.joints.push(readJoint(mark));
     } else throw new Error("unexpected tag " + mark.name);
   }
 

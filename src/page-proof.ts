@@ -2,14 +2,17 @@ import { digest, readReport } from "./archive.js";
 import { fields, identifier, integer, order, rows } from "./catalogue.js";
 import { splitReport } from "./copydesk.js";
 import { jsonInput } from "./inputs.js";
+import { readJointDesk, type JointDesk } from "./joint.js";
 
-type Placement = ReturnType<typeof splitReport>["placements"][number];
 interface Proof {
   article: string;
   revision: number;
   passage: string;
   from: number;
   to: number;
+  then?: string;
+  thenFrom?: number;
+  thenTo?: number;
   page: number;
   panel: string;
   medium: string;
@@ -17,19 +20,27 @@ interface Proof {
 }
 
 function readProof(raw: unknown): Proof {
-  const fieldsOfProof = ["article", "revision", "passage", "from", "to", "page", "panel", "medium", "checkedAt"];
+  const fieldsOfProof = ["article", "revision", "passage", "from", "to", "then", "thenFrom", "thenTo",
+    "page", "panel", "medium", "checkedAt"];
   const item = fields(raw, fieldsOfProof, "page proof");
   const from = integer(item.from, "start");
-  return {
+  const base = {
     article: identifier(item.article, "article"), revision: integer(item.revision, "edition", 1),
     passage: identifier(item.passage, "passage"), from, to: integer(item.to, "end", from + 1),
     page: integer(item.page, "page", 1, 50_000), panel: identifier(item.panel, "panel"),
     medium: identifier(item.medium, "confirmed medium"), checkedAt: integer(item.checkedAt, "proof minute"),
   };
+  const joint = [item.then, item.thenFrom, item.thenTo].filter(value => value !== undefined);
+  if (joint.length === 0) return base;
+  if (joint.length !== 3) throw new Error("incomplete joint proof");
+  const thenFrom = integer(item.thenFrom, "second start");
+  return { ...base, then: identifier(item.then, "second passage"), thenFrom,
+    thenTo: integer(item.thenTo, "second end", thenFrom + 1) };
 }
 
-function citationId(where: Pick<Proof, "article" | "passage" | "from" | "to">) {
-  return [where.article, where.passage, where.from, where.to].join("/");
+function citationId(where: Pick<Proof, "article" | "passage" | "from" | "to" | "then" | "thenFrom" | "thenTo">) {
+  const base = [where.article, where.passage, where.from, where.to].join("/");
+  return where.then === undefined ? base : [base, where.then, where.thenFrom, where.thenTo].join("/");
 }
 
 function panelId(where: Proof) {
@@ -50,7 +61,7 @@ async function packet(path: string) {
 }
 
 type Assessment = "verified" | "unknown_citation" | "before_signoff" | "out_of_date" |
-  "wrong_medium" | "competing_positions" | "panel_reused";
+  "wrong_medium" | "competing_positions" | "panel_reused" | "joint_on_single_panel";
 interface Outcome {
   code: Assessment;
   proof: Proof;
@@ -61,7 +72,7 @@ function same(a: Proof, b: Proof) {
     a.page === b.page && a.panel === b.panel;
 }
 
-function initial(proof: Proof, target: Placement | undefined, issued: number): Assessment {
+function initial(proof: Proof, target: { revision: number; medium: string | null } | undefined, issued: number): Assessment {
   if (!target) return "unknown_citation";
   if (proof.checkedAt < issued) return "before_signoff";
   if (target.revision !== proof.revision) return "out_of_date";
@@ -101,20 +112,40 @@ function assign(candidates: Outcome[]) {
   return candidates.filter(row => !repeat.has(row));
 }
 
-export async function checkPages(archive: string, input: string, at: number) {
+export async function checkPages(archive: string, input: string, at: number, jointFile?: string) {
   const [issued, proof] = await Promise.all([readReport(archive), packet(input)]);
   integer(at, "proof cutoff", issued.report.cutoff);
   if (proof.report !== issued.checksum || proof.book !== issued.report.book) throw new Error("proofs refer to a different edition report");
   const desk = splitReport(issued.report);
   const expected = new Map(desk.placements.map(row => [citationId(row), row]));
   const visible = proof.proofs.filter(row => row.checkedAt <= at);
-  const audit = assign(visible.map(row => ({ code: initial(row, expected.get(citationId(row)), issued.report.cutoff), proof: row })));
+  const singles = visible.filter(row => row.then === undefined);
+  const jointProofs = visible.filter(row => row.then !== undefined);
+  const audit = assign(singles.map(row => ({ code: initial(row, expected.get(citationId(row)), issued.report.cutoff), proof: row })));
   const confirmed = new Set(audit.filter(row => row.code === "verified").map(row => citationId(row.proof)));
   const missing = desk.placements.filter(row => !confirmed.has(citationId(row)));
   const pages = grouped(audit.filter(row => row.code === "verified"), row => String(row.proof.page));
+  let jointAudit: Outcome[] = [];
+  let missingJoints: JointDesk["signed"] = [];
+  if (jointFile === undefined) {
+    jointAudit = jointProofs.map(row => ({ code: "unknown_citation" as const, proof: row }));
+  } else {
+    const signoff = await readJointDesk(jointFile);
+    if (signoff.desk.report !== issued.checksum) throw new Error("joint sign-off refers to a different edition report");
+    const signed = new Map(signoff.desk.signed.map(row => [citationId(row), row]));
+    jointAudit = assign(jointProofs.map(row => ({
+      code: initial(row, signed.get(citationId(row)), signoff.desk.cutoff), proof: row,
+    })));
+    const singlePanels = new Set(audit.filter(row => row.code === "verified").map(row => panelId(row.proof)));
+    for (const row of jointAudit) {
+      if (row.code === "verified" && singlePanels.has(panelId(row.proof))) row.code = "joint_on_single_panel";
+    }
+    const signedOff = new Set(jointAudit.filter(row => row.code === "verified").map(row => citationId(row.proof)));
+    missingJoints = signoff.desk.signed.filter(row => !signedOff.has(citationId(row)));
+  }
   return {
     book: proof.book, report: issued.checksum, proofChecksum: digest(proof), cutoff: at,
-    audit, missing, editingPending: desk.queue,
+    audit, missing, editingPending: desk.queue, jointAudit, missingJoints,
     pages: [...pages.values()].map(rows => ({
       page: rows[0].proof.page, panels: rows.map(row => row.proof),
     })),

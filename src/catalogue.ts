@@ -14,10 +14,17 @@ export interface Medium {
   withdrawn?: number;
 }
 
+export interface Stamp {
+  article: string;
+  passage: string;
+  group: string;
+}
+
 export interface Rules {
   book: string;
   ownership: { article: string; publisher: string }[];
   media: Medium[];
+  stamps: Stamp[];
 }
 
 export function fields(value: unknown, allowed: string[], context: string) {
@@ -82,13 +89,18 @@ function medium(value: unknown): Medium {
 }
 
 export function readRules(value: unknown): Rules {
-  const rule = fields(value, ["book", "ownership", "media"], "catalogue");
+  const rule = fields(value, ["book", "ownership", "media", "stamps"], "catalogue");
   const ownership = byId(rows(rule.ownership, 800, item => {
     const row = fields(item, ["article", "publisher"], "ownership");
     return { article: identifier(row.article, "article"), publisher: identifier(row.publisher, "publisher") };
   }), item => item.article);
+  const stamps = byId(rows(rule.stamps ?? [], 800, item => {
+    const row = fields(item, ["article", "passage", "group"], "stamp");
+    return { article: identifier(row.article, "article"), passage: identifier(row.passage, "passage"),
+      group: identifier(row.group, "stamp group") };
+  }), item => item.article + "/" + item.passage);
   return { book: identifier(rule.book, "book"), ownership,
-    media: byId(rows(rule.media, 4000, medium), item => item.id) };
+    media: byId(rows(rule.media, 4000, medium), item => item.id), stamps };
 }
 
 export function coverage(available: readonly Window[], wanted: Window) {

@@ -7,6 +7,8 @@ import { correctionDesk } from "./errata.js";
 import { compareExhibits, issueExhibit, verifyExhibit } from "./exhibit-record.js";
 import { exhibition } from "./exhibition.js";
 import { checkPages } from "./page-proof.js";
+import { issueJoint, jointDesk, verifyJoint } from "./joint-desk.js";
+import { checkJointPages } from "./joint-proof.js";
 import { identifier } from "./catalogue.js";
 import { minute } from "./edition.js";
 
@@ -16,6 +18,10 @@ const commands: Record<string, string[]> = {
   "verify-exhibit": ["report", "proofs", "assets", "plan", "exhibit"],
   "compare-exhibits": ["before", "after"],
   errata: ["report", "manifest", "notices", "cutoff"], exhibit: ["report", "proofs", "assets", "plan", "cutoff"],
+  "check-joint-pages": ["joint", "joint-proofs", "report", "proofs", "cutoff"],
+  "verify-joint": ["report", "catalogue", "packet", "joint"],
+  "issue-joint": ["report", "catalogue", "packet", "cutoff", "output"],
+  "joint-desk": ["report", "catalogue", "packet", "cutoff"],
   "check-pages": ["report", "proofs", "cutoff"], desk: ["report", "article"], explain: ["before", "after"],
   bundle: ["report", "assets", "budget", "output"], "verify-bundle": ["report", "assets", "bundle"],
   preview: [...catalogue, "cutoff"], issue: [...catalogue, "cutoff", "output"],
@@ -52,6 +58,19 @@ async function main(argv: string[]) {
   if (command === "errata") return correctionDesk(get("report"), get("manifest"),
     get("notices"), minute(get("cutoff"), "cutoff"));
   if (command === "check-pages") return checkPages(get("report"), get("proofs"), minute(get("cutoff"), "cutoff"));
+  if (command === "check-joint-pages") {
+    return checkJointPages(get("joint"), get("joint-proofs"), get("report"), get("proofs"),
+      minute(get("cutoff"), "cutoff"));
+  }
+  if (command === "joint-desk") {
+    return jointDesk(get("report"), get("catalogue"), get("packet"), minute(get("cutoff"), "cutoff"));
+  }
+  if (command === "issue-joint") {
+    return issueJoint(get("report"), get("catalogue"), get("packet"), minute(get("cutoff"), "cutoff"), get("output"));
+  }
+  if (command === "verify-joint") {
+    return verifyJoint(get("report"), get("catalogue"), get("packet"), get("joint"));
+  }
   if (command === "bundle") {
     const limit = minute(get("budget"), "byte budget");
     return parsed.values.output

@@ -25,3 +25,12 @@ check-pages 校验纸本打样的 panel 和原档中的文章、版次、引文�
 errata 接收 gazette-errata/1 格式的独立纠误通知和编辑复核。只接受与签发档及确切原文相符的通知，不会重写存档。格式字段可在 src/errata.ts 查看。
 
 exhibit 使用已验证的打样和媒体文件规划路线。gazette-exhibit/1 路线计划包含 programme、budget 和 routes。路线包含 id、required、pages 及可选 panels，后者逐项列出 page 和必须实际验证的 panel。先处理必需路线，直到整条路线可办才记占用；已选过的文件不重复收费。issue-exhibit、verify-exhibit 和 compare-exhibits 用于签发、复验和比较路线记录。
+
+## 联合导读
+
+joint-desk 处理把同一条声音导读放到相邻两段文字上的申请。gazette-joint/1 收件包含 groups（每组 id、article 及其盖章的 passages）、requests（相邻两段 first/second、language、首选 medium、半开声音范围 start/stop、received）、authorizations（按组给出的明白同意，须锁定同一 language 和实际 start/stop）以及 recordings（备用录音登记）。单段导读仍走 preview/issue/desk 的原流程，互不影响。
+
+收件允许跨块：同一申请 id 的首份声明记 new，逐字节相同的重复记 repeat，内容变化的后来件记 corrected 并把旧版标 superseded；授权和录音同样区分 new/repeat。更正只改素材而语种与声音范围不变时，先署过且仍指向同一语种、同一范围的组继续有效；范围或语种变化则相关组须重新会签。只有两段都拿到对应组的同意、首选与一条备用录音在该语种下对整个范围连续可用时，申请才为 signed；仅有第一段核准不能签出整件。issue-joint 保存不可覆盖的 gazette-joint-record/1 纸面签发档，verify-joint 以同一签发稿、素材目录和收件包重算。
+
+check-joint-pages 校验 gazette-joint-pages/1 联合打样（request、page、panel、medium、spare、checkedAt）。联合说明印在自己的面板上记 joint_verified；误贴到原单段面板（与 gazette-pages/1 中已验证的 panel 同名）记 joint_panel_reused；另有签发前打样、未知申请、素材不符等代码。附近同材料的独立单段面板仍由 check-pages 独立逐字节复核，两条面板流互不代签。
+
